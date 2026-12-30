@@ -277,7 +277,11 @@ jobs:
           DIR=immortalwrt/bin/targets/mediatek/filogic
           IMAGE=$(find "$DIR" -name "*$DEVICE*squashfs-sysupgrade.itb")
           RECOVERY=$(find "$DIR" -name "*$DEVICE*initramfs-recovery.itb")
-          MANIFEST=$(find "$DIR" -name '*.manifest' | head -n 1)
+          # Hanya manifest image, bukan packages/Packages.manifest.
+          MANIFEST=$(find "$DIR" -maxdepth 1 -name "*$DEVICE*.manifest")
+          [ -n "$MANIFEST" ] || \
+            MANIFEST=$(find "$DIR" -maxdepth 1 -name '*.manifest')
+          echo "Manifest: $MANIFEST"
           test -f "$IMAGE" && test -f "$RECOVERY" && test -f "$MANIFEST"
 
           if grep -E '^(kmod-usb|automount|usbutils)' "$MANIFEST"; then
@@ -294,8 +298,11 @@ jobs:
           done
 
           for f in "$IMAGE" "$RECOVERY"; do
-            dumpimage -l "$f"
-            dumpimage -T flat_dt -p 1 -o check.dtb "$f"
+            dumpimage -l "$f" | tee fit-list.txt
+            # Di recovery ada initrd, jadi posisi DTB dicari dari namanya.
+            IDX=$(sed -nE 's/^ *Image ([0-9]+) \(fdt-1\).*/\1/p' fit-list.txt)
+            test -n "$IDX"
+            dumpimage -T flat_dt -p "$IDX" -o check.dtb "$f"
             test "$(fdtget check.dtb / compatible | cut -d' ' -f1)" = jcg,q30-pro
             test "$(fdtget -t x check.dtb /memory@40000000 reg)" = \
               "0 40000000 0 20000000"
@@ -319,6 +326,8 @@ jobs:
           path: |
             compile.log
             immortalwrt/.config
+            immortalwrt/bin/targets/mediatek/filogic/*.itb
+            immortalwrt/bin/targets/mediatek/filogic/*.manifest
           if-no-files-found: ignore
           retention-days: 7
 
