@@ -1,0 +1,42 @@
+name: Publish hasil build Q30 Pro
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Angka di URL run yang sudah selesai (.../actions/runs/ANGKA)"
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Ambil artifact dari run tersebut
+        uses: actions/download-artifact@v4
+        with:
+          name: JCG-Q30Pro-ImmortalWrt-25.12
+          path: output
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Periksa file
+        run: |
+          cd output
+          ls -lh
+          test -f sysupgrade.itb
+          test -f recovery.itb
+          sha256sum -c SHA256SUMS
+
+      - name: Publikasikan release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: JCG-Q30Pro-run-${{ inputs.run_id }}
+          target_commitish: ${{ github.sha }}
+          name: JCG Q30 Pro ImmortalWrt 25.12 MTK
+          files: output/*
+          fail_on_unmatched_files: true
