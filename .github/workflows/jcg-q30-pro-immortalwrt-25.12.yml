@@ -1,4 +1,4 @@
-name: JCG Q30 Pro ImmortalWrt 25.12 MTK
+name: JCG Q30 Pro ImmortalWrt 25.12 MTK RAM 512
 
 on:
   workflow_dispatch:
