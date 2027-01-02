@@ -26,6 +26,7 @@ env:
   KERNEL_VERSION: 6.12.122
   WIFI_FIRMWARE: "20261117"
   LAN_IP: ${{ inputs.LAN_IP }}
+  MODEL_NAME: JCG Q30 PRO build by Faiqzuhry
 
   OPENCLASH_REPO: https://github.com/Yogxx/OpenClash
   OPENCLASH_TAG: v0.47.156
@@ -124,6 +125,18 @@ jobs:
           sed -i "s/$OLD/$NEW/" "$DTS"
           grep -qF "$NEW" "$DTS"
           grep -B3 -A2 -F "$NEW" "$DTS"
+
+      # Hanya nama tampilan. "compatible" tetap, jadi sysupgrade tidak berubah.
+      - name: Ubah nama model
+        working-directory: immortalwrt
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          DTS=target/linux/mediatek/dts/mt7981b-jcg-q30-pro.dts
+          test "$(grep -cE '^[[:space:]]*model = ".*";' "$DTS")" = 1
+          sed -i -E "s/^([[:space:]]*)model = \".*\";/\1model = \"$MODEL_NAME\";/" "$DTS"
+          grep -F "model = \"$MODEL_NAME\";" "$DTS"
 
       - name: Pulihkan cache
         uses: actions/cache/restore@v4
@@ -333,6 +346,7 @@ jobs:
             test "$(fdtget check.dtb / compatible | cut -d' ' -f1)" = jcg,q30-pro
             test "$(fdtget -t x check.dtb /memory@40000000 reg)" = \
               "0 40000000 0 20000000"
+            test "$(fdtget -t s check.dtb / model)" = "$MODEL_NAME"
           done
 
           SIZE=$(stat -c%s "$IMAGE")
