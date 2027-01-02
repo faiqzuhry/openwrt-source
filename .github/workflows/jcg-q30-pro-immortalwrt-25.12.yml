@@ -1,4 +1,4 @@
-name: JCG Q30 Pro ImmortalWrt 25.12.3 MTK RAM 512
+name: JCG Q30 Pro ImmortalWrt 25.12.3 MTK
 
 on:
   workflow_dispatch:
@@ -8,12 +8,20 @@ on:
         required: false
         default: "192.168.2.1"
         type: string
+      RAM:
+        description: "Ukuran RAM router (MB). Pilih sesuai unit!"
+        required: true
+        default: "256"
+        type: choice
+        options:
+          - "256"
+          - "512"
 
 permissions:
   contents: write
 
 concurrency:
-  group: jcg-q30-pro-25.12.3
+  group: jcg-q30-pro-25.12.3-${{ inputs.RAM }}
   cancel-in-progress: false
 
 env:
@@ -26,10 +34,9 @@ env:
   KERNEL_VERSION: 6.12.122
   WIFI_FIRMWARE: "20261117"
   LAN_IP: ${{ inputs.LAN_IP }}
+  RAM_MB: ${{ inputs.RAM }}
   MODEL_NAME: JCG Q30 PRO build by Faiqzuhry
 
-  OPENCLASH_REPO: https://github.com/Yogxx/OpenClash
-  OPENCLASH_TAG: v0.47.156
   TAILSCALE_UI_REPO: https://github.com/Yogxx/luci-app-tailscale-community
   TAILSCALE_UI_TAG: v1.0.4
   CARBON_REPO: https://github.com/mrjoechen/luci-theme-carbon.git
@@ -40,7 +47,7 @@ env:
   PACKAGES: >-
     luci-app-netmonitor vnstat2 vnstati2 bash
     luci luci-compat luci-theme-carbon
-    luci-app-openclash kmod-nft-tproxy kmod-tun
+    kmod-tun
     luci-app-tailscale-community tailscale
     kmod-conninfra kmod-mt_wifi kmod-warp kmod-mediatek_hnat
     mtwifi-cfg-ucode luci-app-mtwifi-cfg luci-app-turboacc-mtk
@@ -113,15 +120,22 @@ jobs:
           grep -F '25.12.3' include/version.mk
           cat feeds.conf.default
 
-      - name: Set RAM 512MB di DTS
+      - name: Set ukuran RAM di DTS
         working-directory: immortalwrt
         shell: bash
         run: |
           set -euo pipefail
 
+          case "$RAM_MB" in
+            256) SIZE=0x10000000 ;;
+            512) SIZE=0x20000000 ;;
+            *) echo "::error::RAM harus 256 atau 512"; exit 1 ;;
+          esac
+          echo "RAM_SIZE=$SIZE" >> "$GITHUB_ENV"
+
           DTS=target/linux/mediatek/dts/mt7981b-jcg-q30-pro.dts
           OLD='reg = <0 0x40000000 0 0x10000000>;'
-          NEW='reg = <0 0x40000000 0 0x20000000>;'
+          NEW="reg = <0 0x40000000 0 $SIZE>;"
           test "$(grep -cF "$OLD" "$DTS")" = 1
           sed -i "s/$OLD/$NEW/" "$DTS"
           grep -qF "$NEW" "$DTS"
@@ -158,13 +172,12 @@ jobs:
           ./scripts/feeds update -a
 
           # Pakai versi dari repo Yogxx, bukan bawaan feed.
-          rm -rf feeds/luci/applications/luci-app-openclash \
-            feeds/luci/applications/luci-app-tailscale-community
+          rm -rf feeds/luci/applications/luci-app-tailscale-community
 
           ./scripts/feeds update -i
           ./scripts/feeds install -a
 
-      - name: Tambah OpenClash, Tailscale UI, Carbon, dan Netmonitor
+      - name: Tambah Tailscale UI, Carbon, dan Netmonitor
         working-directory: immortalwrt
         shell: bash
         run: |
@@ -173,13 +186,10 @@ jobs:
           SRC="$(mktemp -d)"
           mkdir -p package/custom
 
-          git clone --depth 1 -b "$OPENCLASH_TAG" \
-            "$OPENCLASH_REPO" "$SRC/openclash"
           git clone --depth 1 -b "$TAILSCALE_UI_TAG" \
             "$TAILSCALE_UI_REPO" "$SRC/tailscale-ui"
           git clone --depth 1 "$CARBON_REPO" "$SRC/carbon"
 
-          cp -a "$SRC/openclash/luci-app-openclash" package/custom/
           cp -a "$SRC/tailscale-ui" \
             package/custom/luci-app-tailscale-community
           cp -a "$SRC/carbon" package/custom/luci-theme-carbon
@@ -197,13 +207,6 @@ jobs:
             # Hapus tautan versi feed agar tidak bentrok.
             rm -rf "package/feeds/luci/$(basename "$dir")"
           done
-
-          # OpenClash memerlukan po2lmo dari luci-base saat dikompilasi.
-          sed -i '/^PKG_MAINTAINER/a PKG_BUILD_DEPENDS:=luci-base/host' \
-            package/custom/luci-app-openclash/Makefile
-
-          grep -q '^PKG_VERSION:=0.47.156$' \
-            package/custom/luci-app-openclash/Makefile
 
       # Bawaan Wi-Fi, dipakai saat konfigurasi wireless dibuat pertama kali.
       - name: Atur bawaan Wi-Fi
@@ -254,7 +257,7 @@ jobs:
           # Konfigurasi dasar MTK, tanpa daftar perangkat lain dan tanpa
           # paket penyimpanan/USB.
           grep -Ev \
-            'TARGET_MULTI_PROFILE|TARGET_DEVICE_|TARGET_PER_DEVICE|zh-cn|passwall|ssr-plus|vssr|rclone|luci-theme-argon|bootstrap-mod|kmod-usb|kmod-ata|kmod-scsi|kmod-fs-vfat|kmod-nls-cp|blockd' \
+            'TARGET_MULTI_PROFILE|TARGET_DEVICE_|TARGET_PER_DEVICE|zh-cn|openclash|passwall|ssr-plus|vssr|rclone|luci-theme-argon|bootstrap-mod|kmod-usb|kmod-ata|kmod-scsi|kmod-fs-vfat|kmod-nls-cp|blockd' \
             defconfig/mt7981-ax3000.config > .config
 
           echo "CONFIG_TARGET_mediatek_filogic_DEVICE_$DEVICE=y" >> .config
@@ -382,7 +385,7 @@ jobs:
             exit 1
           fi
 
-          for pkg in luci-app-openclash luci-app-tailscale-community \
+          for pkg in luci-app-tailscale-community \
             tailscale luci-theme-carbon kmod-mt_wifi luci-app-netmonitor; do
             grep -q "^$pkg " "$MANIFEST" || {
               echo "::error::Tidak ada di firmware: $pkg"
@@ -398,7 +401,7 @@ jobs:
             dumpimage -T flat_dt -p "$IDX" -o check.dtb "$f"
             test "$(fdtget check.dtb / compatible | cut -d' ' -f1)" = jcg,q30-pro
             test "$(fdtget -t x check.dtb /memory@40000000 reg)" = \
-              "0 40000000 0 20000000"
+              "0 40000000 0 ${RAM_SIZE#0x}"
             test "$(fdtget -t s check.dtb / model)" = "$MODEL_NAME"
           done
 
@@ -416,7 +419,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: Q30Pro-log-gagal
+          name: Q30Pro-${{ env.RAM_MB }}MB-log-gagal
           path: |
             compile.log
             immortalwrt/.config
@@ -438,7 +441,7 @@ jobs:
       - name: Unggah artifact
         uses: actions/upload-artifact@v4
         with:
-          name: JCG-Q30Pro-ImmortalWrt-25.12
+          name: JCG-Q30Pro-${{ env.RAM_MB }}MB-ImmortalWrt-25.12
           path: output/*
           if-no-files-found: error
           compression-level: 0
@@ -447,13 +450,13 @@ jobs:
       - name: Publikasikan release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: JCG-Q30Pro-25.12.3-${{ github.run_number }}
-          name: JCG Q30 Pro ImmortalWrt 25.12.3 MTK
+          tag_name: JCG-Q30Pro-${{ env.RAM_MB }}MB-25.12.3-${{ github.run_number }}
+          name: JCG Q30 Pro ${{ env.RAM_MB }}MB ImmortalWrt 25.12.3 MTK
           files: output/*
           body: |
-            JCG Q30 Pro, RAM 512MB
+            JCG Q30 Pro, RAM ${{ env.RAM_MB }}MB
             ImmortalWrt 25.12.3, kernel ${{ env.KERNEL_VERSION }}
             mt_wifi firmware ${{ env.WIFI_FIRMWARE }}
-            OpenClash, Tailscale, Netmonitor, tema Carbon
+            Tailscale, Netmonitor, tema Carbon
             Tanpa driver USB
             LAN IP: ${{ env.LAN_IP }}
