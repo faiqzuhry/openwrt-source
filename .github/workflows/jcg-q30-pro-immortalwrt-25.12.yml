@@ -37,18 +37,10 @@ env:
   RAM_MB: ${{ inputs.RAM }}
   MODEL_NAME: JCG Q30 PRO build by Faiqzuhry
 
-  TAILSCALE_UI_REPO: https://github.com/Yogxx/luci-app-tailscale-community
-  TAILSCALE_UI_TAG: v1.0.4
   CARBON_REPO: https://github.com/mrjoechen/luci-theme-carbon.git
 
-  NETMONITOR_REPO: https://github.com/de-quenx/luci-app-netmonitor.git
-  NETMONITOR_COMMIT: 226ed4d1b7a7eb93fd9e5e1c1e6eae677a0f69b1
-
   PACKAGES: >-
-    luci-app-netmonitor vnstat2 vnstati2 bash
     luci luci-compat luci-theme-carbon
-    kmod-tun
-    luci-app-tailscale-community tailscale
     kmod-conninfra kmod-mt_wifi kmod-warp kmod-mediatek_hnat
     mtwifi-cfg-ucode luci-app-mtwifi-cfg luci-app-turboacc-mtk
     kmod-tcp-bbr
@@ -170,43 +162,24 @@ jobs:
           set -euo pipefail
 
           ./scripts/feeds update -a
-
-          # Pakai versi dari repo Yogxx, bukan bawaan feed.
-          rm -rf feeds/luci/applications/luci-app-tailscale-community
-
-          ./scripts/feeds update -i
           ./scripts/feeds install -a
 
-      - name: Tambah Tailscale UI, Carbon, dan Netmonitor
+      - name: Tambah tema Carbon
         working-directory: immortalwrt
         shell: bash
         run: |
           set -euo pipefail
 
-          SRC="$(mktemp -d)"
           mkdir -p package/custom
+          git clone --depth 1 "$CARBON_REPO" package/custom/luci-theme-carbon
+          rm -rf package/custom/luci-theme-carbon/.git
 
-          git clone --depth 1 -b "$TAILSCALE_UI_TAG" \
-            "$TAILSCALE_UI_REPO" "$SRC/tailscale-ui"
-          git clone --depth 1 "$CARBON_REPO" "$SRC/carbon"
-
-          cp -a "$SRC/tailscale-ui" \
-            package/custom/luci-app-tailscale-community
-          cp -a "$SRC/carbon" package/custom/luci-theme-carbon
-
-          git clone -q "$NETMONITOR_REPO" "$SRC/netmonitor"
-          git -C "$SRC/netmonitor" checkout -q --detach "$NETMONITOR_COMMIT"
-          cp -a "$SRC/netmonitor/luci-app-netmonitor" package/custom/
-          rm -rf package/custom/*/.git
-
-          for dir in package/custom/*; do
-            test -f "$dir/Makefile"
-            sed -i \
-              's|^include \.\./\.\./luci\.mk|include $(TOPDIR)/feeds/luci/luci.mk|' \
-              "$dir/Makefile"
-            # Hapus tautan versi feed agar tidak bentrok.
-            rm -rf "package/feeds/luci/$(basename "$dir")"
-          done
+          test -f package/custom/luci-theme-carbon/Makefile
+          sed -i \
+            's|^include \.\./\.\./luci\.mk|include $(TOPDIR)/feeds/luci/luci.mk|' \
+            package/custom/luci-theme-carbon/Makefile
+          # Hapus tautan versi feed agar tidak bentrok.
+          rm -rf package/feeds/luci/luci-theme-carbon
 
       # Bawaan Wi-Fi, dipakai saat konfigurasi wireless dibuat pertama kali.
       - name: Atur bawaan Wi-Fi
@@ -257,7 +230,7 @@ jobs:
           # Konfigurasi dasar MTK, tanpa daftar perangkat lain dan tanpa
           # paket penyimpanan/USB.
           grep -Ev \
-            'TARGET_MULTI_PROFILE|TARGET_DEVICE_|TARGET_PER_DEVICE|zh-cn|openclash|passwall|ssr-plus|vssr|rclone|luci-theme-argon|bootstrap-mod|kmod-usb|kmod-ata|kmod-scsi|kmod-fs-vfat|kmod-nls-cp|blockd' \
+            'TARGET_MULTI_PROFILE|TARGET_DEVICE_|TARGET_PER_DEVICE|zh-cn|openclash|tailscale|netmonitor|passwall|ssr-plus|vssr|rclone|luci-theme-argon|bootstrap-mod|kmod-usb|kmod-ata|kmod-scsi|kmod-fs-vfat|kmod-nls-cp|blockd' \
             defconfig/mt7981-ax3000.config > .config
 
           echo "CONFIG_TARGET_mediatek_filogic_DEVICE_$DEVICE=y" >> .config
@@ -313,6 +286,11 @@ jobs:
             }
           done
           test "$MISSING" = 0
+
+          if grep -E '^CONFIG_PACKAGE_[^=]*(openclash|tailscale|netmonitor)[^=]*=y' .config; then
+            echo "::error::Paket yang dihapus masih terpilih."
+            exit 1
+          fi
 
           if grep -E '^CONFIG_PACKAGE_(kmod-usb[^=]*|automount|usbutils)=y' .config; then
             echo "::error::Masih ada paket USB."
@@ -385,8 +363,7 @@ jobs:
             exit 1
           fi
 
-          for pkg in luci-app-tailscale-community \
-            tailscale luci-theme-carbon kmod-mt_wifi luci-app-netmonitor; do
+          for pkg in luci-theme-carbon kmod-mt_wifi luci-app-turboacc-mtk; do
             grep -q "^$pkg " "$MANIFEST" || {
               echo "::error::Tidak ada di firmware: $pkg"
               exit 1
@@ -457,6 +434,6 @@ jobs:
             JCG Q30 Pro, RAM ${{ env.RAM_MB }}MB
             ImmortalWrt 25.12.3, kernel ${{ env.KERNEL_VERSION }}
             mt_wifi firmware ${{ env.WIFI_FIRMWARE }}
-            Tailscale, Netmonitor, tema Carbon
+            Tema Carbon
             Tanpa driver USB
             LAN IP: ${{ env.LAN_IP }}
