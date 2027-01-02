@@ -44,6 +44,7 @@ env:
     luci-app-tailscale-community tailscale
     kmod-conninfra kmod-mt_wifi kmod-warp kmod-mediatek_hnat
     mtwifi-cfg-ucode luci-app-mtwifi-cfg luci-app-turboacc-mtk
+    kmod-tcp-bbr
 
   MAKE_JOBS: 4
   CCACHE_DIR: ${{ github.workspace }}/.ccache
@@ -204,6 +205,46 @@ jobs:
           grep -q '^PKG_VERSION:=0.47.156$' \
             package/custom/luci-app-openclash/Makefile
 
+      # Bawaan Wi-Fi, dipakai saat konfigurasi wireless dibuat pertama kali.
+      - name: Atur bawaan Wi-Fi
+        working-directory: immortalwrt
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          python3 - <<'PY'
+          from pathlib import Path
+
+          f = Path("package/mtk/applications/mtwifi-cfg-ucode"
+                   "/files/lib/wifi/mtwifi.uc")
+          s = f.read_text()
+
+          def rep(old, new):
+              global s
+              if s.count(old) != 1:
+                  raise SystemExit("mtwifi.uc berubah: " + old)
+              s = s.replace(old, new)
+
+          # 2.4GHz: channel 1, 40MHz. 5GHz: channel 36, 80MHz.
+          rep('htmode: "HE40", htbsscoex: 1,',
+              'htmode: "HE40", channel: "1", htbsscoex: 1,')
+          rep('return { htmode: "HE160", htbsscoex: 0, ssid: "ImmortalWrt-5G" };',
+              'return { htmode: "HE80", channel: "36", htbsscoex: 0, ssid: "ImmortalWrt-5G" };')
+          rep('"channel": "auto",', '"channel": defs.channel || "auto",')
+          rep('"country": "CN",', '"country": "US",')
+          # MU-MIMO DL dan UL.
+          rep('"encryption": "none"',
+              '"encryption": "none",\n        "mumimo_dl": 1,\n        "mumimo_ul": 1')
+          f.write_text(s)
+          PY
+
+          grep -nE 'HE40|HE80|defs.channel|country|mumimo|mu_beamformer' \
+            package/mtk/applications/mtwifi-cfg-ucode/files/lib/wifi/mtwifi.uc
+
+          # Muat modul HNAT sejak boot.
+          mkdir -p files/etc/modules.d
+          echo mtkhnat > files/etc/modules.d/99-mtkhnat
+
       - name: Konfigurasi firmware
         working-directory: immortalwrt
         shell: bash
@@ -232,16 +273,28 @@ jobs:
             package/base-files/files/bin/config_generate
 
           mkdir -p files/etc/uci-defaults
-          cat > files/etc/uci-defaults/99-custom <<'EOF'
+          cat > files/etc/uci-defaults/zzz-custom <<'EOF'
           #!/bin/sh
           uci -q set luci.main.mediaurlbase='/luci-static/carbon'
           uci -q commit luci
           uci -q set system.@system[0].zonename='Asia/Jakarta'
           uci -q set system.@system[0].timezone='WIB-7'
+          uci -q delete system.ntp.server
+          uci -q set system.ntp=timeserver
+          uci -q set system.ntp.enabled='1'
+          uci -q add_list system.ntp.server='0.id.pool.ntp.org'
+          uci -q add_list system.ntp.server='1.id.pool.ntp.org'
+          uci -q add_list system.ntp.server='time.google.com'
+          uci -q add_list system.ntp.server='time.cloudflare.com'
           uci -q commit system
+          # HNAT aktif dan TCP BBR.
+          uci -q set turboacc.config=turboacc
+          uci -q set turboacc.config.fastpath='mediatek_hnat'
+          uci -q set turboacc.config.tcpcca='bbr'
+          uci -q commit turboacc
           exit 0
           EOF
-          chmod 0755 files/etc/uci-defaults/99-custom
+          chmod 0755 files/etc/uci-defaults/zzz-custom
 
           make defconfig
 
